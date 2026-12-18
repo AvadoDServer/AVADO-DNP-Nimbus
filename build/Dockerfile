@@ -2,13 +2,17 @@ ARG NIMBUS_VERSION
 
 # Build the shared AVADO Client UI (https://github.com/AvadoDServer/AVADO-Client-UI)
 # Exact Node patch tag so a rebuild of this release uses the same toolchain;
-# the UI source is pinned by its release tag below.
+# the UI source is pinned below.
 FROM node:24.22.2-bookworm-slim AS ui
-ARG CLIENT_UI_VERSION=v0.1.1
+# A commit or a tag. This commit is v0.1.1 plus "the page works on https too"
+# (branch https-pages-0.1).
+ARG CLIENT_UI_VERSION=683b9dfd12fc940c2ad5c08df5a70f8697c016d8
 ARG CLIENT_UI_REPO=https://github.com/AvadoDServer/AVADO-Client-UI
 RUN apt-get -y update && apt-get -y install --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 --branch ${CLIENT_UI_VERSION} ${CLIENT_UI_REPO} /ui
+RUN git init -q /ui && cd /ui \
+    && git fetch -q --depth 1 ${CLIENT_UI_REPO} ${CLIENT_UI_VERSION} \
+    && git checkout -q FETCH_HEAD
 WORKDIR /ui
 RUN yarn install --frozen-lockfile && yarn build
 
@@ -19,6 +23,8 @@ USER root
 RUN apt-get -y update && apt-get -y upgrade && apt-get -y install \
     curl \
     jq \
+    nginx-light \
+    openssl \
     procps \
     unzip \
     sudo \
@@ -67,6 +73,15 @@ COPY server/settings/defaultsettings-${NETWORK}.json /opt/nimbus/defaultsettings
 RUN chmod a+x /opt/nimbus/startNimbus.sh
 
 COPY supervisord.conf /etc/supervisord.conf
+
+# The page on https (port 443), see https/https-cert.sh
+COPY https/nginx.conf https/page-locations.conf https/https.conf.template /etc/nginx/
+COPY https/https-cert.sh /opt/
+# The page's own name (from client-config.json) is the only one its https server answers to
+RUN HOST=$(jq -r '.apiUrl | ltrimstr("http://") | rtrimstr(":9999")' /usr/local/wizard/client-config.json) \
+    && echo "${HOST}" | grep -Eq '^[a-z0-9-]+\.my\.ava\.do$' \
+    && sed -i "s/@HOST@/${HOST}/g" /etc/nginx/https.conf.template \
+    && chmod a+x /opt/https-cert.sh && nginx -t -q
 
 USER root
 WORKDIR /
