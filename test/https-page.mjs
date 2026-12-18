@@ -4,8 +4,11 @@
 //   node test/https-page.mjs <image> <host> [client script to replace by a sleep]
 //
 // For packages that differ: HTTP_PORT, API_GET (a path that answers 200), API_POST,
-// NO_WS=1, GUARDED (pages with secrets), CLIENT_ALSO (shell line run in place of the
-// client). eth2validator, whose page talks to the client itself:
+// NO_WS=1, NO_IMPORT=1 (nothing big is sent), GUARDED (pages with secrets), CLIENT_ALSO
+// (shell line run in place of the client), ADD_HOST=name:address (one outside name that a
+// package needs to start: the Prysm beacon chain's monitor asks nodejs.org), QUIET (a script
+// that must not run: Teku's /opt/teku/reload-certs.sh, for the API port's certificate,
+// restarts Teku by design). eth2validator, whose page talks to the client itself:
 //   HTTP_PORT=81 NO_WS=1 API_GET=/api/eth/v1/keystores GUARDED=/auth-token.txt \
 //   CLIENT_ALSO='echo secret >/usr/share/nginx/wizard/auth-token.txt; node -e "require(\"http\").createServer((q,s)=>{s.statusCode=q.url.startsWith(\"/eth/v1/keystores\")?200:404;q.resume();q.on(\"end\",()=>s.end(\"{}\"))}).listen(7500)" &' \
 //   node test/https-page.mjs <image> eth2validator.my.ava.do /scripts/start.sh
@@ -99,6 +102,7 @@ fs.writeFileSync(path.join(dir, "box.js"), `
   router.listen(8080);
 `);
 fs.writeFileSync(path.join(dir, "client.sh"), `#!/bin/sh\n${process.env.CLIENT_ALSO || ""}\nexec sleep 1000000\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(dir, "quiet.sh"), "#!/bin/sh\nexec sleep infinity\n", { mode: 0o755 });
 const pkg = `${id}-pkg`;
 const box = `${id}-box`;
 const isoBox = `${id}-iso`;
@@ -162,8 +166,9 @@ try {
   await docker("network", "create", id);
   await startBox();
   await docker("run", "-d", "--name", isoBox, ...CLOSED, "--network", id, "--network-alias", "iso.ava.do", "-v", `${iso}:/www:ro`, "-v", `${dir}/box.js:/box.js:ro`, "node:24-alpine", "node", "/box.js");
-  await docker("run", "-d", "--platform", "linux/amd64", "--name", pkg, ...CLOSED, "--network", id, "--network-alias", HOST,
-    "-p", `127.0.0.1::${HTTP_PORT}`, "-p", "127.0.0.1::443", ...(clientScript ? ["-v", `${dir}/client.sh:${clientScript}:ro`] : []), image);
+  await docker("run", "-d", "--platform", "linux/amd64", "--name", pkg, ...CLOSED, ...(process.env.ADD_HOST ? ["--add-host", process.env.ADD_HOST] : []), "--network", id, "--network-alias", HOST,
+    "-p", `127.0.0.1::${HTTP_PORT}`, "-p", "127.0.0.1::443", ...(clientScript ? ["-v", `${dir}/client.sh:${clientScript}:ro`] : []),
+    ...(process.env.QUIET ? ["-v", `${dir}/quiet.sh:${process.env.QUIET}:ro`] : []), image);
   [P80, P443] = [await port(HTTP_PORT), await port(443)];
 
   for (const name of ["ipfs.my.ava.do", "my.ava.do", "ava.do"]) {
@@ -208,7 +213,7 @@ try {
   const own = await ask(true, POST_PATH, { ...write, headers: { ...J, Origin: OWN, "Sec-Fetch-Site": "same-origin" } });
   ok("the page writes (reaches the backend)", own.status !== 403 && own.status > 0 && own.status !== 502, own.status);
   const big = await ask(true, POST_PATH, { method: "POST", body: JSON.stringify({ x: "y".repeat(3e6) }), headers: { ...J, Origin: OWN } });
-  ok("a 3 MB import is not cut off", big.status !== 413 && big.status > 0 && big.status !== 502, `${big.status} ${big.error}`);
+  if (!process.env.NO_IMPORT) ok("a 3 MB import is not cut off", big.status !== 413 && big.status > 0 && big.status !== 502, `${big.status} ${big.error}`);
   for (const p of [API_GET, ...GUARDED]) {
     for (const o of FOREIGN) ok(`GET ${p} from ${o}`, (await ask(true, p, { headers: { Origin: o } })).status === 403);
     for (const s of ["cross-site", "same-site"]) ok(`GET ${p} ${s} without Origin (an image, a link)`, (await ask(true, p, { headers: { "Sec-Fetch-Site": s } })).status === 403);

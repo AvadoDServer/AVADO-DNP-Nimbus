@@ -100,8 +100,13 @@ mkdir -p "/data/data-${NETWORK}/" && chown user:user "/data/data-${NETWORK}/"
 
 # Get JWT Token
 JWT_SECRET="/data/data-${NETWORK}/jwttoken"
-until $(curl --silent --fail "http://dappmanager.my.ava.do/jwttoken.txt" --output "${JWT_SECRET}"); do
-  echo "Waiting for the JWT Token"
+until JWT_ERROR=$(curl --silent --show-error --fail "http://dappmanager.my.ava.do/jwttoken.txt" --output "${JWT_SECRET}" 2>&1); do
+  # 23: the download works, but the file can't be written
+  if [ $? = 23 ]; then
+    JWT_DIR=$(dirname "${JWT_SECRET}")
+    JWT_ERROR="cannot write ${JWT_SECRET}. The folder belongs to $(stat -c %U "${JWT_DIR}"), the client runs as $(id -un). Free space: $(df -h --output=avail "${JWT_DIR}" | tail -n 1 | tr -d ' ')"
+  fi
+  echo "Waiting for the JWT Token: ${JWT_ERROR}"
   sleep 5
 done
 

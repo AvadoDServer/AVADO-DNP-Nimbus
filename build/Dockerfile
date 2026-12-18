@@ -76,15 +76,15 @@ COPY supervisord.conf /etc/supervisord.conf
 
 # The page on https (port 443), see https/https-cert.sh
 COPY https/nginx.conf https/page-locations.conf https/https.conf.template /etc/nginx/
-COPY https/https-cert.sh /opt/
+COPY https/https-cert.sh entrypoint.sh /opt/
 # The page's own name (from client-config.json) is the only one its https server answers to
 RUN HOST=$(jq -r '.apiUrl | ltrimstr("http://") | rtrimstr(":9999")' /usr/local/wizard/client-config.json) \
     && echo "${HOST}" | grep -Eq '^[a-z0-9-]+\.my\.ava\.do$' \
     && sed -i "s/@HOST@/${HOST}/g" /etc/nginx/https.conf.template \
-    && chmod a+x /opt/https-cert.sh && nginx -t -q
+    && chmod a+x /opt/https-cert.sh /opt/entrypoint.sh && nginx -t -q
 
 USER root
 WORKDIR /
-ENTRYPOINT ["supervisord", "--nodaemon", "--configuration", "/etc/supervisord.conf"]
+ENTRYPOINT ["/opt/entrypoint.sh"]
 
 
