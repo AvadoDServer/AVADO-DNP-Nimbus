@@ -140,16 +140,54 @@ P2P_PEER_UPPER_BOUND=$(cat ${SETTINGSFILE} | jq -r '."p2p_peer_upper_bound"')
 INITIAL_STATE=$(cat ${SETTINGSFILE} | jq -r '."initial_state"')
 DATA_PATH="/data/data-${NETWORK}"
 
-# Initial state / checkpoint sync
-if [ ! -d "${DATA_PATH}/db" ]; then
-  echo "[INFO - entrypoint] Running checkpoint sync"
+# Checkpoint sync: Nimbus needs a recent starting point. Without one it starts at the very
+# beginning of the chain, in 2020, and the validators are offline for weeks. So the client
+# only starts once the starting point is complete. Until then this tries again and again:
+# first the server from the settings, then the others (an address saved years ago may not
+# work any more). The marker file is there while a download runs. After a power cut or a
+# restart in the middle, the half-made database is not mistaken for a real one.
+# Only the chain database in db/ is ever deleted here, the keys are in other folders.
+CHECKPOINT_DB="${DATA_PATH}/db"
+CHECKPOINT_MARKER="${DATA_PATH}/checkpoint-sync-unfinished"
 
-    /home/user/nimbus-eth2/build/nimbus_beacon_node trustedNodeSync \
+checkpoint_servers() {
+  echo "${INITIAL_STATE}"
+  jq -r '."initial_state" // empty' /opt/nimbus/defaultsettings.json
+  if [ "${NETWORK}" = "mainnet" ]; then
+    echo "https://mainnet-checkpoint-sync.attestant.io"
+    echo "https://mainnet.checkpoint.sigp.io"
+  fi
+}
+
+checkpoint_sync() {
+  local server wait=10
+  while true; do
+    for server in $(checkpoint_servers | grep -v '^null$' | awk 'NF && !seen[$1]++ {print $1}'); do
+      echo "[INFO - entrypoint] Running checkpoint sync from ${server}"
+      touch "${CHECKPOINT_MARKER}"
+      rm -rf "${CHECKPOINT_DB}"
+      if /home/user/nimbus-eth2/build/nimbus_beacon_node trustedNodeSync \
         --network="${NETWORK}" \
-        --trusted-node-url="${INITIAL_STATE}" \
+        --trusted-node-url="${server}" \
         --backfill=false \
-        --data-dir="${DATA_PATH}"
- echo "[INFO - entrypoint] Checkpoint sync completed"
+        --data-dir="${DATA_PATH}"; then
+        sync -f "${CHECKPOINT_DB}"
+        rm -f "${CHECKPOINT_MARKER}"
+        echo "[INFO - entrypoint] Checkpoint sync completed"
+        return
+      fi
+      rm -rf "${CHECKPOINT_DB}"
+      echo "[WARN - entrypoint] Checkpoint sync from ${server} did not work"
+      sleep 2
+    done
+    echo "[WARN - entrypoint] Nimbus has no starting point yet. Is the AVADO connected to the internet? Trying again in ${wait} seconds, there is nothing else to do."
+    sleep "${wait}"
+    wait=$((wait < 150 ? wait * 2 : 300))
+  done
+}
+
+if [ ! -d "${CHECKPOINT_DB}" ] || [ -e "${CHECKPOINT_MARKER}" ]; then
+  checkpoint_sync
 fi
 
 # Start Nimbus
