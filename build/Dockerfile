@@ -4,9 +4,9 @@ ARG NIMBUS_VERSION
 # Exact Node patch tag so a rebuild of this release uses the same toolchain;
 # the UI source is pinned below.
 FROM node:24.22.2-bookworm-slim AS ui
-# A commit or a tag. This commit is v0.1.1 plus "the page works on https too"
-# (branch https-pages-0.1).
-ARG CLIENT_UI_VERSION=683b9dfd12fc940c2ad5c08df5a70f8697c016d8
+# A commit or a tag. This commit is v0.1.1 plus "the page works on https too" and
+# "no Waiting for deposit while the node is still syncing" (branch waiting-for-sync-0.1).
+ARG CLIENT_UI_VERSION=616cbccfc32ba24e2e04e64abccb2505d2d61b5e
 ARG CLIENT_UI_REPO=https://github.com/AvadoDServer/AVADO-Client-UI
 RUN apt-get -y update && apt-get -y install --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
